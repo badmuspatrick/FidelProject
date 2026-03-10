@@ -6,6 +6,11 @@
 	<string>We need to access the camera to detect driver drowsiness.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>We need access to the microphone for video recording.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>

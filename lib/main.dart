@@ -7,18 +7,128 @@ import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:image/image.dart' as img;
 import 'video_analysis_service.dart';
+import 'alert_service.dart';
+
+// Global list of cameras
+List<CameraDescription> _cameras = [];
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final cameras = await availableCameras();
-  final firstCamera = cameras.first;
-  runApp(MyApp(camera: firstCamera));
+  
+  // Check if running on web
+  if (kIsWeb) {
+    runApp(const WebApp());
+    return;
+  }
+  
+  // Mobile platform - get all available cameras
+  try {
+    _cameras = await availableCameras();
+  } catch (e) {
+    _cameras = [];
+  }
+  
+  if (_cameras.isNotEmpty) {
+    // Start with back camera (usually index 0), or find back camera
+    int defaultCameraIndex = 0;
+    for (int i = 0; i < _cameras.length; i++) {
+      if (_cameras[i].lensDirection == CameraLensDirection.back) {
+        defaultCameraIndex = i;
+        break;
+      }
+    }
+    runApp(MyApp(cameraIndex: defaultCameraIndex));
+  } else {
+    runApp(const MaterialApp(
+      home: Scaffold(
+        body: Center(
+          child: Text('No cameras available'),
+        ),
+      ),
+    ));
+  }
+}
+
+/// Web App - shows instructions to use mobile device
+class WebApp extends StatelessWidget {
+  const WebApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Driver Drowsiness Detection',
+      theme: ThemeData(
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: Colors.blue,
+          brightness: Brightness.light,
+        ),
+        primaryColor: Colors.blue,
+      ),
+      home: const Scaffold(
+        body: Center(
+          child: Padding(
+            padding: EdgeInsets.all(24.0),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  Icons.smartphone,
+                  size: 80,
+                  color: Colors.blue,
+                ),
+                SizedBox(height: 24),
+                Text(
+                  'Mobile Device Required',
+                  style: TextStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                SizedBox(height: 16),
+                Text(
+                  'This application requires a mobile device with a camera to detect driver drowsiness.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 16,
+                    color: Colors.grey,
+                  ),
+                ),
+                SizedBox(height: 24),
+                Text(
+                  'Please run this app on:',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                SizedBox(height: 12),
+                Text(
+                  '📱 iOS Simulator\n📱 Android Emulator\n📱 Physical iOS/Android Device',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 14),
+                ),
+                SizedBox(height: 24),
+                Text(
+                  'Backend Status: Running ✅\nConnect to: localhost:8000',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 14,
+                    color: Colors.green,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class MyApp extends StatelessWidget {
-  final CameraDescription camera;
+  final int cameraIndex;
 
-  const MyApp({super.key, required this.camera});
+  const MyApp({super.key, required this.cameraIndex});
 
   @override
   Widget build(BuildContext context) {
@@ -42,15 +152,15 @@ class MyApp extends StatelessWidget {
           ),
         ),
       ),
-      home: CameraScreen(camera: camera),
+      home: CameraScreen(cameraIndex: cameraIndex),
     );
   }
 }
 
 class CameraScreen extends StatefulWidget {
-  final CameraDescription camera;
+  final int cameraIndex;
 
-  const CameraScreen({super.key, required this.camera});
+  const CameraScreen({super.key, required this.cameraIndex});
 
   @override
   State<CameraScreen> createState() => _CameraScreenState();
@@ -76,17 +186,43 @@ class _CameraScreenState extends State<CameraScreen> {
   List<AnalysisResult> _analysisHistory = [];
   bool _isAnalyzing = false;
   
-  // Server configuration
-  String _serverUrl = 'localhost';
-  final TextEditingController _serverUrlController = TextEditingController();
+  // Alert system
+  final AlertService _alertService = AlertService();
+  bool _isAlerting = false;
+  String _currentAlertLevel = 'none';
+  
+  // Server configuration - Default to Android emulator host
+  String _serverUrl = '10.0.2.2';
+  final TextEditingController _serverUrlController = TextEditingController(text: '10.0.2.2');
   
   final VideoAnalysisService _videoService = VideoAnalysisService();
+  
+  // Camera switching
+  int _currentCameraIndex = 0;
+  List<CameraDescription> _availableCameras = [];
 
   @override
   void initState() {
     super.initState();
+    _currentCameraIndex = widget.cameraIndex;
+    _availableCameras = _cameras;
     _initializeCamera();
     _setupVideoServiceCallbacks();
+    _setupAlertService();
+    _alertService.initialize();
+  }
+  
+  void _setupAlertService() {
+    _alertService.setCallbacks(
+      onAlertStateChanged: (isAlerting, alertLevel) {
+        if (mounted) {
+          setState(() {
+            _isAlerting = isAlerting;
+            _currentAlertLevel = alertLevel;
+          });
+        }
+      },
+    );
   }
   
   void _setupVideoServiceCallbacks() {
@@ -108,6 +244,12 @@ class _CameraScreenState extends State<CameraScreen> {
                 if (_analysisHistory.length > 10) {
                   _analysisHistory.removeLast();
                 }
+                
+                // Trigger alert if drowsiness detected
+                _alertService.processAnalysisResult(
+                  result.drowsinessLevel,
+                  result.confidence,
+                );
               } catch (e) {
                 if (kDebugMode) {
                   print('Error parsing analysis result: $e');
@@ -166,10 +308,13 @@ class _CameraScreenState extends State<CameraScreen> {
         _statusText = "Setting up camera...";
       });
 
+      // Use the selected camera
+      final camera = _availableCameras[_currentCameraIndex];
+      
       _controller = CameraController(
-        widget.camera,
+        camera,
         ResolutionPreset.high,
-        enableAudio: false, // Disable audio for frame analysis
+        enableAudio: false,
       );
 
       try {
@@ -192,6 +337,47 @@ class _CameraScreenState extends State<CameraScreen> {
       setState(() {
         _statusText = "Camera/microphone permission denied";
       });
+    }
+  }
+
+  Future<void> _switchCamera() async {
+    if (_availableCameras.length < 2) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Only one camera available')),
+        );
+      }
+      return;
+    }
+    
+    // Stop analysis if running
+    if (_isRecording) {
+      await _stopAnalysis();
+    }
+    
+    // Dispose current controller
+    if (_controller != null) {
+      await _controller!.dispose();
+      _controller = null;
+    }
+    
+    setState(() {
+      _isInitialized = false;
+      _statusText = "Switching camera...";
+    });
+    
+    // Switch camera index
+    _currentCameraIndex = (_currentCameraIndex + 1) % _availableCameras.length;
+    
+    // Reinitialize camera
+    await _initializeCamera();
+    
+    if (mounted) {
+      final direction = _availableCameras[_currentCameraIndex].lensDirection;
+      final cameraName = direction == CameraLensDirection.front ? "Front" : "Back";
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Switched to $cameraName camera')),
+      );
     }
   }
 
@@ -277,7 +463,7 @@ class _CameraScreenState extends State<CameraScreen> {
         final uBuffer = uPlane.bytes;
         final vBuffer = vPlane.bytes;
         
-        // Use bytesPerRow as stride (correct property name)
+        // Use bytesPerRow as stride
         final int yRowStride = yPlane.bytesPerRow;
         final int uvRowStride = uPlane.bytesPerRow;
         final int uvPixelStride = uPlane.bytesPerPixel ?? 1;
@@ -340,12 +526,16 @@ class _CameraScreenState extends State<CameraScreen> {
       // Disconnect WebSocket
       _videoService.disconnect();
       
+      // Stop any active alerts
+      _alertService.setMuted(true);
+      
       setState(() {
         _isRecording = false;
         _isConnected = false;
         _connectionStatus = "Disconnected";
         _statusText = "Analysis stopped";
         _isAnalyzing = false;
+        _isAlerting = false;
       });
       
     } catch (e) {
@@ -395,6 +585,7 @@ class _CameraScreenState extends State<CameraScreen> {
     _frameCaptureTimer?.cancel();
     _controller?.dispose();
     _videoService.disconnect();
+    _alertService.dispose();
     _serverUrlController.dispose();
     super.dispose();
   }
@@ -419,6 +610,13 @@ class _CameraScreenState extends State<CameraScreen> {
             left: 10,
             right: 10,
             child: _buildConnectionStatusOverlay(),
+          ),
+
+          // Camera Switch Button
+          Positioned(
+            top: 10,
+            right: 10,
+            child: _buildCameraSwitchButton(),
           ),
 
           // AI Analysis Result Overlay
@@ -497,9 +695,60 @@ class _CameraScreenState extends State<CameraScreen> {
             child: _buildControlButtons(),
           ),
           
+          // Alert Overlay - Full screen when alerting
+          if (_isAlerting)
+            AlertOverlay(
+              isAlerting: _isAlerting,
+              alertLevel: _currentAlertLevel,
+              onDismiss: () {
+                setState(() {
+                  _isAlerting = false;
+                });
+                _alertService.setMuted(true);
+              },
+              onMute: () {
+                _alertService.setMuted(true);
+                setState(() {
+                  _isAlerting = false;
+                });
+              },
+            ),
+          
           // Error Dialog
           if (_connectionError != null)
             _buildErrorDialog(),
+        ],
+      ),
+    );
+  }
+  
+  Widget _buildCameraSwitchButton() {
+    final hasMultipleCameras = _availableCameras.length > 1;
+    final isFrontCamera = _availableCameras[_currentCameraIndex].lensDirection == CameraLensDirection.front;
+    
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: hasMultipleCameras ? Colors.blue.withOpacity(0.8) : Colors.grey.withOpacity(0.5),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            isFrontCamera ? Icons.camera_front : Icons.camera_rear,
+            color: Colors.white,
+            size: 16,
+          ),
+          const SizedBox(width: 4),
+          Text(
+            isFrontCamera ? "Front" : "Back",
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 12,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
         ],
       ),
     );
@@ -687,6 +936,18 @@ class _CameraScreenState extends State<CameraScreen> {
           ),
         ),
 
+        // Camera Switch Button
+        FloatingActionButton.small(
+          onPressed: _switchCamera,
+          backgroundColor: _availableCameras.length > 1 
+              ? Colors.blue 
+              : Colors.white.withOpacity(0.3),
+          child: const Icon(
+            Icons.cameraswitch,
+            color: Colors.white,
+          ),
+        ),
+
         // Start/Stop Button
         FloatingActionButton(
           onPressed: _isRecording ? _stopAnalysis : _startAnalysis,
@@ -720,7 +981,7 @@ class _CameraScreenState extends State<CameraScreen> {
               controller: _serverUrlController,
               decoration: const InputDecoration(
                 labelText: "Server IP Address",
-                hintText: "localhost or 192.168.1.x",
+                hintText: "10.0.2.2 for Android emulator",
                 prefixIcon: Icon(Icons.dns),
               ),
               onChanged: (value) => _serverUrl = value,

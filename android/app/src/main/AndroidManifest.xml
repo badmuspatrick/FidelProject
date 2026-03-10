@@ -4,6 +4,13 @@
     <!-- REQUIRED PERMISSIONS FOR CAMERA APP -->
     <uses-permission android:name="android.permission.CAMERA"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    
+    <!-- NETWORK PERMISSIONS FOR WEBSOCKET CONNECTION -->
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    
+    <!-- AUDIO PERMISSIONS FOR ALERT SOUNDS -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
 
     <application
         android:label="driver_drowsiness"

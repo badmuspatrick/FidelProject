@@ -11,6 +11,11 @@ https://docs.djangoproject.com/en/6.0/ref/settings/
 """
 
 from pathlib import Path
+from dotenv import load_dotenv
+import os
+
+# Load environment variables from .env file
+load_dotenv()
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -20,12 +25,12 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # See https://docs.djangoproject.com/en/6.0/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = 'django-insecure-e$tei%1g*5igc-s%vikt*oxqy3wh&i+g1m4e&yy5hzcnxs9gf!'
+SECRET_KEY = os.getenv('SECRET_KEY', 'django-insecure-e$tei%1g*5igc-s%vikt*oxqy3wh&i+g1m4e&yy5hzcnxs9gf!')
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+DEBUG = os.getenv('DEBUG', 'True') == 'True'
 
-ALLOWED_HOSTS = ['*']
+ALLOWED_HOSTS = os.getenv('ALLOWED_HOSTS', 'localhost,127.0.0.1,0.0.0.0,192.168.100.32,192.168.100.33').split(',')
 
 
 # Application definition
@@ -39,10 +44,12 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
     'channels',
     'rest_framework',
+    'corsheaders',
     'machineapi',
 ]
 
 MIDDLEWARE = [
+    'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -74,12 +81,31 @@ WSGI_APPLICATION = 'backend.wsgi.application'
 # ASGI application for WebSocket support
 ASGI_APPLICATION = 'backend.asgi.application'
 
-# Channel layers configuration (using in-memory for development)
+# Channel layers configuration
+# Using in-memory channel layer with proper configuration for development
+# For production, use RedisChannelLayer (requires Redis)
 CHANNEL_LAYERS = {
     "default": {
-        "BACKEND": "channels.layers.InMemoryChannelLayer"
+        "BACKEND": "channels.layers.InMemoryChannelLayer",
+        "CONFIG": {
+            "capacity": 1500,
+        },
     }
 }
+
+# CORS settings for WebSocket connections
+CORS_ALLOWED_ORIGINS = [
+    "http://localhost:8080",
+    "http://localhost:8000",
+    "http://127.0.0.1:8080",
+    "http://127.0.0.1:8000",
+    "http://192.168.100.32:8080",
+    "http://192.168.100.32:8000",
+    "http://192.168.100.33:8080",
+    "http://192.168.100.33:8000",
+]
+
+CORS_ALLOW_CREDENTIALS = True
 
 
 # Database

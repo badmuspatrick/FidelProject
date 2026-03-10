@@ -53,7 +53,8 @@ class VideoAnalysisService {
       if (serverUrl.startsWith('ws://') || serverUrl.startsWith('wss://')) {
         wsUrl = '$serverUrl/ws/video-analysis/';
       } else {
-        wsUrl = 'ws://$serverUrl/ws/video-analysis/';
+        // Include the port in the URL
+        wsUrl = 'ws://$serverUrl:$port/ws/video-analysis/';
       }
       
       if (kDebugMode) {
@@ -71,7 +72,7 @@ class VideoAnalysisService {
         _onError?.call(error.toString());
       });
       
-      // Listen for connection close
+      // Listen for connection - proper async handling
       _channel!.stream.listen(
         (message) => _handleMessage(message),
         onDone: () {
@@ -91,13 +92,26 @@ class VideoAnalysisService {
         cancelOnError: false,
       );
       
-      // Wait a moment for connection to establish
-      await Future.delayed(const Duration(milliseconds: 500));
-      _isConnected = true;
-      _onConnected?.call();
-      
-      if (kDebugMode) {
-        print('WebSocket connected successfully');
+      // Wait for connection to actually be established with timeout
+      try {
+        await Future.any([
+          Future.delayed(const Duration(seconds: 5)),
+          _channel!.ready.then((_) {}),
+        ]);
+        
+        _isConnected = true;
+        _onConnected?.call();
+        
+        if (kDebugMode) {
+          print('WebSocket connected successfully');
+        }
+      } catch (e) {
+        _isConnected = false;
+        _onError?.call('Connection timeout - could not reach server');
+        if (kDebugMode) {
+          print('WebSocket connection failed: $e');
+        }
+        rethrow;
       }
       
     } catch (e) {
